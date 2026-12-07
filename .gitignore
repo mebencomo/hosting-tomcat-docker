@@ -1,0 +1,15 @@
+# Secretos, variables de entorno y certificados
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
+*.pfx
+
+# Logs y despliegues locales en tiempo de ejecución
+logs/*
+!logs/.gitkeep
+webapps/*/*.war
+tomcat/conf/Catalina/

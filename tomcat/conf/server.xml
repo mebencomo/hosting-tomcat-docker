@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Server port="-1" shutdown="SHUTDOWN">
+    <Listener className="org.apache.catalina.startup.VersionLoggerListener" />
+    <Listener className="org.apache.catalina.core.AprLifecycleListener" SSLEngine="on" />
+    <Listener className="org.apache.catalina.core.JreMemoryLeakPreventionListener" />
+    <Listener className="org.apache.catalina.mbeans.GlobalResourcesLifecycleListener" />
+    <Listener className="org.apache.catalina.core.ThreadLocalLeakPreventionListener" />
+
+    <GlobalNamingResources>
+    </GlobalNamingResources>
+
+    <Service name="Catalina">
+        <!-- Conector HTTP interno (publicado en :80 del host, redirige esquemas seguros a :8443/:443) -->
+        <Connector port="8080"
+                   protocol="HTTP/1.1"
+                   connectionTimeout="20000"
+                   redirectPort="8443"
+                   maxParameterCount="1000" />
+
+        <!-- Conector HTTPS NIO con SNI (<SSLHostConfig> por dominio raíz y comodín) -->
+        <Connector port="8443"
+                   protocol="org.apache.coyote.http11.Http11NioProtocol"
+                   maxThreads="200"
+                   SSLEnabled="true"
+                   scheme="https"
+                   secure="true"
+                   maxParameterCount="1000"
+                   defaultSSLHostConfigName="dominio1.com">
+
+            <!-- Dominio 1: raíz (apex) y subdominios (incluye www.dominio1.com) -->
+            <SSLHostConfig hostName="dominio1.com" protocols="TLSv1.2+TLSv1.3">
+                <Certificate certificateKeystoreFile="/run/tomcat-ssl/dominio1.com.p12"
+                             certificateKeystorePassword="${SSL_KEYSTORE_PASSWORD}"
+                             certificateKeystoreType="PKCS12" />
+            </SSLHostConfig>
+            <SSLHostConfig hostName="*.dominio1.com" protocols="TLSv1.2+TLSv1.3">
+                <Certificate certificateKeystoreFile="/run/tomcat-ssl/dominio1.com.p12"
+                             certificateKeystorePassword="${SSL_KEYSTORE_PASSWORD}"
+                             certificateKeystoreType="PKCS12" />
+            </SSLHostConfig>
+
+            <!-- Dominio 2: raíz (apex) y subdominios (incluye www.dominio2.com) -->
+            <SSLHostConfig hostName="dominio2.com" protocols="TLSv1.2+TLSv1.3">
+                <Certificate certificateKeystoreFile="/run/tomcat-ssl/dominio2.com.p12"
+                             certificateKeystorePassword="${SSL_KEYSTORE_PASSWORD}"
+                             certificateKeystoreType="PKCS12" />
+            </SSLHostConfig>
+            <SSLHostConfig hostName="*.dominio2.com" protocols="TLSv1.2+TLSv1.3">
+                <Certificate certificateKeystoreFile="/run/tomcat-ssl/dominio2.com.p12"
+                             certificateKeystorePassword="${SSL_KEYSTORE_PASSWORD}"
+                             certificateKeystoreType="PKCS12" />
+            </SSLHostConfig>
+        </Connector>
+
+        <Engine name="Catalina" defaultHost="dominio1.com">
+            <!-- Virtual Host: dominio1.com -->
+            <Host name="dominio1.com" appBase="webapps/dominio1.com"
+                  unpackWARs="true" autoDeploy="true">
+                <Alias>www.dominio1.com</Alias>
+                <Valve className="org.apache.catalina.valves.AccessLogValve"
+                       directory="logs/dominio1.com"
+                       prefix="access_log."
+                       suffix=".log"
+                       fileDateFormat="yyyy-MM-dd"
+                       rotatable="true"
+                       buffered="false"
+                       maxDays="30"
+                       pattern="%h %l %u %t &quot;%r&quot; %s %b %D &quot;%{Host}i&quot; &quot;%{User-Agent}i&quot;" />
+                <Valve className="org.apache.catalina.valves.ErrorReportValve"
+                       showReport="false"
+                       showServerInfo="false" />
+            </Host>
+
+            <!-- Virtual Host: dominio2.com -->
+            <Host name="dominio2.com" appBase="webapps/dominio2.com"
+                  unpackWARs="true" autoDeploy="true">
+                <Alias>www.dominio2.com</Alias>
+                <Valve className="org.apache.catalina.valves.AccessLogValve"
+                       directory="logs/dominio2.com"
+                       prefix="access_log."
+                       suffix=".log"
+                       fileDateFormat="yyyy-MM-dd"
+                       rotatable="true"
+                       buffered="false"
+                       maxDays="30"
+                       pattern="%h %l %u %t &quot;%r&quot; %s %b %D &quot;%{Host}i&quot; &quot;%{User-Agent}i&quot;" />
+                <Valve className="org.apache.catalina.valves.ErrorReportValve"
+                       showReport="false"
+                       showServerInfo="false" />
+            </Host>
+        </Engine>
+    </Service>
+</Server>
