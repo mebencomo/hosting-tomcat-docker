@@ -22,6 +22,8 @@ if [[ "${#SSL_KEYSTORE_PASSWORD}" -lt 6 ]]; then
     exit 1
 fi
 
+export SSL_KEYSTORE_PASSWORD
+
 if [[ ! -d "${CERTS_RO_DIR}" ]]; then
     err "No existe el directorio de certificados montado en ${CERTS_RO_DIR}."
     exit 1
@@ -57,7 +59,7 @@ for pem_file in "${pem_files[@]}"; do
         -inkey "${pem_file}" \
         -out "${p12_file}" \
         -name "${domain}" \
-        -passout "pass:${SSL_KEYSTORE_PASSWORD}"; then
+        -passout env:SSL_KEYSTORE_PASSWORD; then
         err "Falló la conversión openssl pkcs12 para el dominio '${domain}' (verifique clave privada y certificado en ${domain}.pem)."
         exit 1
     fi
@@ -67,7 +69,7 @@ for pem_file in "${pem_files[@]}"; do
     if ! keytool -list \
         -keystore "${p12_file}" \
         -storetype PKCS12 \
-        -storepass "${SSL_KEYSTORE_PASSWORD}" >/dev/null 2>&1; then
+        -storepass:env SSL_KEYSTORE_PASSWORD >/dev/null 2>&1; then
         err "Falló la validación con keytool (JDK 11) del keystore generado para '${domain}'."
         exit 1
     fi

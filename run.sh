@@ -21,21 +21,16 @@ usage() {
 Uso: ./run.sh [up|down|restart|logs|status|validate]
 
 Subcomandos:
-  up        Valida precondiciones, prepara directorios y levanta el stack (por defecto)
+  up        Valida precondiciones, prepara directorios y levanta el stack esperando healthchecks (por defecto)
   down      Detiene y elimina los contenedores del stack (conserva datos de PostgreSQL)
-  restart   Valida nuevos dominios/certificados y recrea Tomcat sin docker build
+  restart   Valida nuevos dominios/certificados y recrea Tomcat esperando healthchecks sin docker build
   logs      Muestra logs en tiempo real de los contenedores (acepta argumentos extra)
   status    Muestra el estado actual de los servicios y healthchecks
   validate  Ejecuta únicamente la validación de .env, server.xml, certificados y carpetas
 EOF
 }
 
-extract_domains() {
-    if [[ ! -f "${SERVER_XML}" ]]; then
-        err "No se encontró ${SERVER_XML}."
-        exit 1
-    fi
-
+strip_xml_comments() {
     awk '
       BEGIN { in_comment = 0 }
       {
@@ -63,10 +58,59 @@ extract_domains() {
         }
         print line
       }
-    ' "${SERVER_XML}" \
-        | tr '\n' ' ' \
+    ' "${SERVER_XML}" | tr '\n' ' '
+}
+
+extract_domains() {
+    if [[ ! -f "${SERVER_XML}" ]]; then
+        err "No se encontró ${SERVER_XML}."
+        exit 1
+    fi
+
+    strip_xml_comments \
         | grep -oE '<Host[[:space:]][^>]*name="[^"]+"' \
         | sed -E 's/.*name="([^"]+)".*/\1/'
+}
+
+extract_ssl_hostnames() {
+    strip_xml_comments \
+        | grep -oE '<SSLHostConfig[[:space:]][^>]*hostName="[^"]+"' \
+        | sed -E 's/.*hostName="([^"]+)".*/\1/' || true
+}
+
+validate_pem_file() {
+    local domain="$1"
+    local pem_file="$2"
+    local tmp_dir
+
+    if ! command -v openssl >/dev/null 2>&1; then
+        err "No se encontró 'openssl' en el host para validar ${pem_file}."
+        return 1
+    fi
+
+    if ! openssl pkey -in "${pem_file}" -noout >/dev/null 2>&1; then
+        err "El archivo ./certs/${domain}.pem no contiene una clave privada válida."
+        return 1
+    fi
+
+    if ! openssl x509 -in "${pem_file}" -noout >/dev/null 2>&1; then
+        err "El archivo ./certs/${domain}.pem no contiene un certificado X.509 válido."
+        return 1
+    fi
+
+    tmp_dir="$(umask 077 && mktemp -d "${CERTS_DIR}/.validate.XXXXXX")"
+    if ! CHECK_PASS="ValidateOnly_123!" openssl pkcs12 -export \
+        -in "${pem_file}" \
+        -inkey "${pem_file}" \
+        -out "${tmp_dir}/check.p12" \
+        -name "${domain}" \
+        -passout env:CHECK_PASS >/dev/null 2>&1; then
+        rm -rf "${tmp_dir}"
+        err "La clave privada y el certificado en ./certs/${domain}.pem no coinciden criptográficamente."
+        return 1
+    fi
+    rm -rf "${tmp_dir}"
+    return 0
 }
 
 read_env_var() {
@@ -128,23 +172,37 @@ validate_and_prepare() {
         exit 1
     fi
 
+    mapfile -t ssl_hosts < <(extract_ssl_hostnames)
+
     mkdir -p "${PROJECT_ROOT}/certs" "${PROJECT_ROOT}/logs" "${PROJECT_ROOT}/webapps" "${PROJECT_ROOT}/tomcat/conf/Catalina"
 
-    local missing_certs=0
+    local validation_errors=0
     for domain in "${domains[@]}"; do
         mkdir -p \
             "${PROJECT_ROOT}/logs/${domain}" \
             "${PROJECT_ROOT}/webapps/${domain}" \
             "${PROJECT_ROOT}/tomcat/conf/Catalina/${domain}"
 
+        if ! printf '%s\n' "${ssl_hosts[@]}" | grep -Fxq "${domain}"; then
+            err "Falta <SSLHostConfig hostName=\"${domain}\"> en ${SERVER_XML}."
+            validation_errors=1
+        fi
+
+        if ! printf '%s\n' "${ssl_hosts[@]}" | grep -Fxq "*.${domain}"; then
+            err "Falta <SSLHostConfig hostName=\"*.${domain}\"> en ${SERVER_XML}."
+            validation_errors=1
+        fi
+
         if [[ ! -s "${CERTS_DIR}/${domain}.pem" ]]; then
             err "Falta el certificado combinado requerido: ./certs/${domain}.pem"
-            missing_certs=1
+            validation_errors=1
+        elif ! validate_pem_file "${domain}" "${CERTS_DIR}/${domain}.pem"; then
+            validation_errors=1
         fi
     done
 
-    if [[ "${missing_certs}" -ne 0 ]]; then
-        err "Coloca los certificados .pem faltantes en ./certs/ (o ejecuta ./scripts/generate-dev-certs.sh para entorno local)."
+    if [[ "${validation_errors}" -ne 0 ]]; then
+        err "Corrige los errores de certificados o bloques SSLHostConfig antes de continuar (para pruebas locales usa ./scripts/generate-dev-certs.sh)."
         exit 1
     fi
 
@@ -160,8 +218,8 @@ fi
 case "${cmd}" in
     up)
         validate_and_prepare
-        info "Levantando PostgreSQL y Apache Tomcat 9..."
-        docker compose up -d "$@"
+        info "Levantando PostgreSQL y Apache Tomcat 9 (esperando healthchecks)..."
+        docker compose up -d --wait "$@"
         docker compose ps
         ;;
     down)
@@ -171,8 +229,8 @@ case "${cmd}" in
         ;;
     restart)
         validate_and_prepare
-        info "Recreando contenedor Tomcat para aplicar cambios de server.xml / logging.properties / certificados sin docker build..."
-        docker compose up -d --force-recreate tomcat
+        info "Recreando contenedor Tomcat (esperando healthcheck) para aplicar cambios sin docker build..."
+        docker compose up -d --force-recreate --wait tomcat
         docker compose ps
         ;;
     logs)

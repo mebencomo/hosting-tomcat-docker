@@ -12,4 +12,8 @@
 logs/*
 !logs/.gitkeep
 webapps/*/*.war
+webapps/*/*/
+!webapps/dominio1.com/ROOT/
+!webapps/dominio1.com/app-prueba/
+!webapps/dominio2.com/ROOT/
 tomcat/conf/Catalina/
