@@ -22,7 +22,7 @@ services:
       start_period: 5s
 
   tomcat:
-    image: tomcat:9.0-jdk11-temurin-noble
+    image: tomcat:9.0-jdk11-temurin-resolute
     restart: unless-stopped
     user: "${TOMCAT_UID:-1000}:${TOMCAT_GID:-1000}"
     mem_limit: ${TOMCAT_MEM_LIMIT:-1g}
