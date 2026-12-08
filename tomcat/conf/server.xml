@@ -17,7 +17,7 @@
                    redirectPort="8443"
                    maxParameterCount="1000" />
 
-        <!-- Conector HTTPS NIO con SNI (<SSLHostConfig> por dominio raíz y comodín) -->
+        <!-- Conector HTTPS NIO + OpenSSL 3.5 (PQC X25519MLKEM768 + fallback clásico + SNI) -->
         <Connector port="8443"
                    protocol="org.apache.coyote.http11.Http11NioProtocol"
                    maxThreads="200"
@@ -32,11 +32,19 @@
                 <Certificate certificateKeystoreFile="/run/tomcat-ssl/dominio1.com.p12"
                              certificateKeystorePassword="${SSL_KEYSTORE_PASSWORD}"
                              certificateKeystoreType="PKCS12" />
+                <OpenSSLConf>
+                    <OpenSSLConfCmd name="Groups"
+                                    value="X25519MLKEM768:SecP256r1MLKEM768:X25519:secp256r1:secp384r1" />
+                </OpenSSLConf>
             </SSLHostConfig>
             <SSLHostConfig hostName="*.dominio1.com" protocols="TLSv1.2+TLSv1.3">
                 <Certificate certificateKeystoreFile="/run/tomcat-ssl/dominio1.com.p12"
                              certificateKeystorePassword="${SSL_KEYSTORE_PASSWORD}"
                              certificateKeystoreType="PKCS12" />
+                <OpenSSLConf>
+                    <OpenSSLConfCmd name="Groups"
+                                    value="X25519MLKEM768:SecP256r1MLKEM768:X25519:secp256r1:secp384r1" />
+                </OpenSSLConf>
             </SSLHostConfig>
 
             <!-- Dominio 2: raíz (apex) y subdominios (incluye www.dominio2.com) -->
@@ -44,11 +52,19 @@
                 <Certificate certificateKeystoreFile="/run/tomcat-ssl/dominio2.com.p12"
                              certificateKeystorePassword="${SSL_KEYSTORE_PASSWORD}"
                              certificateKeystoreType="PKCS12" />
+                <OpenSSLConf>
+                    <OpenSSLConfCmd name="Groups"
+                                    value="X25519MLKEM768:SecP256r1MLKEM768:X25519:secp256r1:secp384r1" />
+                </OpenSSLConf>
             </SSLHostConfig>
             <SSLHostConfig hostName="*.dominio2.com" protocols="TLSv1.2+TLSv1.3">
                 <Certificate certificateKeystoreFile="/run/tomcat-ssl/dominio2.com.p12"
                              certificateKeystorePassword="${SSL_KEYSTORE_PASSWORD}"
                              certificateKeystoreType="PKCS12" />
+                <OpenSSLConf>
+                    <OpenSSLConfCmd name="Groups"
+                                    value="X25519MLKEM768:SecP256r1MLKEM768:X25519:secp256r1:secp384r1" />
+                </OpenSSLConf>
             </SSLHostConfig>
         </Connector>
 

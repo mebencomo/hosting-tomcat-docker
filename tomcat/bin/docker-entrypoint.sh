@@ -3,13 +3,55 @@ set -euo pipefail
 
 CERTS_RO_DIR="/usr/local/tomcat/certs-ro"
 SSL_RUNTIME_DIR="/run/tomcat-ssl"
+SERVER_XML="/usr/local/tomcat/conf/server.xml"
 
 log() {
     printf '[tomcat-entrypoint] %s\n' "$*"
 }
 
+warn() {
+    printf '[tomcat-entrypoint][WARN] %s\n' "$*" >&2
+}
+
 err() {
     printf '[tomcat-entrypoint][ERROR] %s\n' "$*" >&2
+}
+
+strip_xml_comments() {
+    awk '
+      BEGIN { in_comment = 0 }
+      {
+        line = $0
+        while (in_comment || match(line, /<!--/)) {
+          if (in_comment) {
+            if (match(line, /-->/)) {
+              line = substr(line, RSTART + 3)
+              in_comment = 0
+            } else {
+              line = ""
+              break
+            }
+          } else {
+            prefix = substr(line, 1, RSTART - 1)
+            rest = substr(line, RSTART + 4)
+            if (match(rest, /-->/)) {
+              line = prefix substr(rest, RSTART + 3)
+            } else {
+              line = prefix
+              in_comment = 1
+              break
+            }
+          }
+        }
+        print line
+      }
+    ' "${SERVER_XML}" | tr '\n' ' '
+}
+
+extract_active_domains() {
+    strip_xml_comments \
+        | grep -oE '<Host[[:space:]][^>]*name="[^"]+"' \
+        | sed -E 's/.*name="([^"]+)".*/\1/'
 }
 
 if [[ -z "${SSL_KEYSTORE_PASSWORD:-}" ]]; then
@@ -34,20 +76,27 @@ if [[ ! -d "${SSL_RUNTIME_DIR}" || ! -w "${SSL_RUNTIME_DIR}" ]]; then
     exit 1
 fi
 
-shopt -s nullglob
-pem_files=("${CERTS_RO_DIR}"/*.pem)
-shopt -u nullglob
+if [[ ! -f "${SERVER_XML}" ]]; then
+    err "No se encontró el archivo de configuración ${SERVER_XML}."
+    exit 1
+fi
 
-if [[ "${#pem_files[@]}" -eq 0 ]]; then
-    err "No se encontraron certificados *.pem en ${CERTS_RO_DIR}."
+mapfile -t active_domains < <(extract_active_domains)
+if [[ "${#active_domains[@]}" -eq 0 ]]; then
+    err "No se detectaron bloques <Host name=\"...\"> activos en ${SERVER_XML}."
     exit 1
 fi
 
 rm -f "${SSL_RUNTIME_DIR}"/*.p12
 
-for pem_file in "${pem_files[@]}"; do
-    domain="$(basename "${pem_file}" .pem)"
+for domain in "${active_domains[@]}"; do
+    pem_file="${CERTS_RO_DIR}/${domain}.pem"
     p12_file="${SSL_RUNTIME_DIR}/${domain}.p12"
+
+    if [[ ! -f "${pem_file}" ]]; then
+        err "Falta el archivo PEM requerido para el <Host> activo '${domain}': ${pem_file}"
+        exit 1
+    fi
 
     if [[ ! -s "${pem_file}" ]]; then
         err "El archivo PEM para '${domain}' está vacío: ${pem_file}"
@@ -77,5 +126,17 @@ for pem_file in "${pem_files[@]}"; do
     log "Keystore PKCS12 generado y validado en memoria (tmpfs) para: ${domain}"
 done
 
-log "Todos los certificados TLS (${#pem_files[@]}) están listos. Iniciando Apache Tomcat 9..."
+shopt -s nullglob
+all_pem_files=("${CERTS_RO_DIR}"/*.pem)
+shopt -u nullglob
+
+for pem_file in "${all_pem_files[@]}"; do
+    pem_base="$(basename "${pem_file}")"
+    pem_domain="${pem_base%.pem}"
+    if ! printf '%s\n' "${active_domains[@]}" | grep -Fxq "${pem_domain}"; then
+        warn "Certificado huérfano ignorado (sin <Host> activo en server.xml): ${pem_base}"
+    fi
+done
+
+log "Todos los certificados TLS activos (${#active_domains[@]}) están listos. Iniciando Apache Tomcat 9..."
 exec "$@"

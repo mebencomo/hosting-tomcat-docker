@@ -12,6 +12,10 @@ info() {
     printf '[run.sh] %s\n' "$*"
 }
 
+warn() {
+    printf '[run.sh][WARN] %s\n' "$*" >&2
+}
+
 err() {
     printf '[run.sh][ERROR] %s\n' "$*" >&2
 }
@@ -81,7 +85,6 @@ extract_ssl_hostnames() {
 validate_pem_file() {
     local domain="$1"
     local pem_file="$2"
-    local tmp_dir
 
     if ! command -v openssl >/dev/null 2>&1; then
         err "No se encontró 'openssl' en el host para validar ${pem_file}."
@@ -98,18 +101,20 @@ validate_pem_file() {
         return 1
     fi
 
-    tmp_dir="$(umask 077 && mktemp -d "${CERTS_DIR}/.validate.XXXXXX")"
-    if ! CHECK_PASS="ValidateOnly_123!" openssl pkcs12 -export \
-        -in "${pem_file}" \
-        -inkey "${pem_file}" \
-        -out "${tmp_dir}/check.p12" \
-        -name "${domain}" \
-        -passout env:CHECK_PASS >/dev/null 2>&1; then
-        rm -rf "${tmp_dir}"
+    if ! (
+        tmp_dir=""
+        trap '[[ -n "${tmp_dir}" ]] && rm -rf "${tmp_dir}"' EXIT
+        tmp_dir="$(umask 077 && mktemp -d "${CERTS_DIR}/.validate.XXXXXX")" || exit 1
+        CHECK_PASS="ValidateOnly_123!" openssl pkcs12 -export \
+            -in "${pem_file}" \
+            -inkey "${pem_file}" \
+            -out "${tmp_dir}/check.p12" \
+            -name "${domain}" \
+            -passout env:CHECK_PASS >/dev/null 2>&1
+    ); then
         err "La clave privada y el certificado en ./certs/${domain}.pem no coinciden criptográficamente."
         return 1
     fi
-    rm -rf "${tmp_dir}"
     return 0
 }
 
@@ -201,10 +206,33 @@ validate_and_prepare() {
         fi
     done
 
+    local ssl_host ssl_base_domain
+    for ssl_host in "${ssl_hosts[@]}"; do
+        [[ -z "${ssl_host}" ]] && continue
+        ssl_base_domain="${ssl_host#\*.}"
+        if ! printf '%s\n' "${domains[@]}" | grep -Fxq "${ssl_base_domain}"; then
+            err "Bloque <SSLHostConfig hostName=\"${ssl_host}\"> huérfano en ${SERVER_XML}: no existe un <Host name=\"${ssl_base_domain}\"> activo."
+            validation_errors=1
+        fi
+    done
+
     if [[ "${validation_errors}" -ne 0 ]]; then
         err "Corrige los errores de certificados o bloques SSLHostConfig antes de continuar (para pruebas locales usa ./scripts/generate-dev-certs.sh)."
         exit 1
     fi
+
+    local pem_file pem_base pem_domain
+    shopt -s nullglob
+    local all_pem_files=("${CERTS_DIR}"/*.pem)
+    shopt -u nullglob
+
+    for pem_file in "${all_pem_files[@]}"; do
+        pem_base="$(basename "${pem_file}")"
+        pem_domain="${pem_base%.pem}"
+        if ! printf '%s\n' "${domains[@]}" | grep -Fxq "${pem_domain}"; then
+            warn "Certificado huérfano detectado: ./certs/${pem_base} no corresponde a ningún <Host> activo en tomcat/conf/server.xml (será ignorado)."
+        fi
+    done
 
     docker compose config -q
     info "Validación superada para dominios (${domains[*]}) con UID:GID=${TOMCAT_UID}:${TOMCAT_GID}."
